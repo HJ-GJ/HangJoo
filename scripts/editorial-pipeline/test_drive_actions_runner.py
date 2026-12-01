@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+from types import ModuleType
 from pathlib import Path
 from unittest import mock
 
@@ -64,6 +65,62 @@ class TestDriveActionsRunner(unittest.TestCase):
         self.assertIn("https://drive.google.com/file/d/DRAFT_ID_123/view", raw)
         self.assertIn("https://drive.google.com/file/d/REPORT_ID_456/view", raw)
         self.assertIn("자동 게시 금지", raw)
+
+    def test_oauth_precedes_service_account_and_refreshes_token(self):
+        oauth = json.dumps({"client_id": "test", "client_secret": "test", "refresh_token": "test"})
+        credentials = mock.Mock()
+        credentials.valid = False
+        modules = {
+            "google.auth.transport.requests": ModuleType("requests"),
+            "google.oauth2.credentials": ModuleType("credentials"),
+            "googleapiclient.discovery": ModuleType("discovery"),
+        }
+        modules["google.auth.transport.requests"].Request = mock.Mock()
+        modules["google.oauth2.credentials"].Credentials = mock.Mock(return_value=credentials)
+        build = modules["googleapiclient.discovery"].build = mock.Mock()
+        with mock.patch.dict(sys.modules, modules), mock.patch.dict(os.environ, {
+            "GOOGLE_OAUTH_TOKEN_JSON": oauth,
+            "GOOGLE_SERVICE_ACCOUNT_JSON": "invalid if used",
+        }):
+            self.assertEqual(dar.build_drive_service(), (build.return_value, "oauth"))
+            credentials.refresh.assert_called_once_with(modules["google.auth.transport.requests"].Request.return_value)
+
+    def test_service_account_used_when_oauth_is_absent(self):
+        oauth2 = ModuleType("google.oauth2")
+        credentials = oauth2.service_account = mock.Mock()
+        discovery = ModuleType("discovery")
+        discovery.build = mock.Mock()
+        with mock.patch.dict(sys.modules, {
+            "google": ModuleType("google"),
+            "google.oauth2": oauth2,
+            "googleapiclient.discovery": discovery,
+        }), mock.patch.dict(os.environ, {
+            "GOOGLE_OAUTH_TOKEN_JSON": "",
+            "GOOGLE_SERVICE_ACCOUNT_JSON": '{"type": "service_account"}',
+        }):
+            self.assertEqual(dar.build_drive_service(), (discovery.build.return_value, "service_account"))
+            credentials.Credentials.from_service_account_info.assert_called_once()
+
+    def test_recursive_dedup_finds_report_under_date_and_topic(self):
+        service = mock.Mock()
+        name = "sample.md"
+        report = dar.expected_report_name(name, "483d8d4e")
+        service.files.return_value.list.return_value.execute.side_effect = [
+            {"files": [{"id": "date", "mimeType": "application/vnd.google-apps.folder"}]},
+            {"files": [{"id": "topic", "mimeType": "application/vnd.google-apps.folder"}]},
+            {"files": [{"id": "report", "name": report, "mimeType": "text/markdown"}]},
+        ]
+        items = dar.list_folder_items(service, "reviews", recursive_md=True)
+        names = {item["name"] for item in items if "name" in item}
+        self.assertTrue(dar.is_already_reviewed(names, name, "483d8d4e"))
+        self.assertFalse(dar.is_already_reviewed(names, name, "99999999"))
+
+    def test_discord_webhook_reports_http_outcome_without_live_request(self):
+        with mock.patch.object(dar.urllib.request, "urlopen") as send:
+            send.return_value.__enter__.return_value.status = 204
+            result = dar.send_discord_webhook("https://example.invalid/webhook", {"embeds": []})
+        self.assertEqual(result, {"ok": True, "status": 204})
+        self.assertEqual(send.call_args.args[0].get_method(), "POST")
 
     def test_unconfigured_secret_exits_gracefully(self):
         with mock.patch.dict(
