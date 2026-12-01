@@ -7,7 +7,7 @@ Standalone Python 3 (stdlib-only) orchestrator for:
             frontmatter schema, secret/private-link leak scan (blocks external AI/Drive transmission on hit)
   - Gate 2: 4-stage editorial structure & visual asset check
   - Gate 3: Sandboxed Python code-block execution via hardened Docker container
-            (--network=none --read-only --cap-drop=ALL --shm-size=1m --user 65534:65534, clean env,
+            (--network=none --read-only --cap-drop=ALL --shm-size=1m --user 65534:65534, /tmp tmpfs, clean env,
              named container with guaranteed cleanup on timeout); NEVER falls back to host execution.
   - Gate 4: Gemini(Jena) independent review ingestion with strict structured verdict parsing
   - Gate 5: OpenAI Codex (gpt-6.2-sol, read-only) independent technical review (strict JSON schema required)
@@ -417,44 +417,55 @@ def gate2_structure_and_assets(body):
     }
 
 
-def check_docker_sandbox(image=SANDBOX_IMAGE):
-    """Verify Docker daemon and sandbox image are usable without network/host access."""
+SANDBOX_TMPFS = "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"
+
+
+def run_sandbox_python(image, container_name, python_args, *, timeout, stdin_text=None):
     env = clean_docker_env()
-    info = run_cmd(["docker", "image", "inspect", image], timeout=10, env=env)
+    cmd = [
+        "docker", "run", "--rm", "--pull=never", "--name", container_name,
+        "--network=none",
+        "--read-only",
+        "--shm-size=1m",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
+        "--pids-limit=32",
+        "--memory=128m",
+        "--cpus=0.5",
+        "--user",
+        "65534:65534",
+        "--tmpfs", SANDBOX_TMPFS,
+    ]
+    if stdin_text is not None:
+        cmd.append("-i")
+    result = run_cmd(
+        cmd + [image, "python3", "-I", *python_args],
+        timeout=timeout, env=env, stdin_text=stdin_text,
+    )
+    if result["exit_code"] == 124:
+        run_cmd(["docker", "rm", "-f", container_name], timeout=10, env=env)
+    return result
+
+
+def check_docker_sandbox(image=SANDBOX_IMAGE):
+    """Verify the same isolated runtime and temporary storage used by draft blocks."""
+    info = run_cmd(["docker", "image", "inspect", image], timeout=10, env=clean_docker_env())
     if info["exit_code"] != 0:
         return False, f"Docker sandbox image unavailable ({image}): {info['stderr'].strip()[:160]}"
-    cname = f"hj-probe-{uuid.uuid4().hex[:10]}"
-    probe = run_cmd(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            cname,
-            "--network=none",
-            "--read-only",
-            "--shm-size=1m",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges:true",
-            "--pids-limit=32",
-            "--memory=128m",
-            "--cpus=0.5",
-            "--user",
-            "65534:65534",
-            image,
-            "python3",
-            "-I",
-            "-c",
-            "print('OK')",
-        ],
-        timeout=15,
-        env=env,
+
+    probe_code = (
+        "from pathlib import Path\n"
+        "from tempfile import TemporaryDirectory\n"
+        "with TemporaryDirectory(dir='/tmp') as folder:\n"
+        "    (Path(folder) / 'probe').write_text('OK', encoding='utf-8')\n"
+        "print('OK')\n"
     )
-    if probe["exit_code"] == 124:
-        run_cmd(["docker", "rm", "-f", cname], timeout=10, env=env)
+    probe = run_sandbox_python(
+        image, f"hj-probe-{uuid.uuid4().hex[:10]}", ["-"], timeout=15, stdin_text=probe_code
+    )
     if probe["exit_code"] != 0 or probe["stdout"].strip() != "OK":
-        return False, f"Docker sandbox probe failed (rc={probe['exit_code']}): {probe['stderr'].strip()[:160]}"
-    return True, f"docker:{image} (--network=none --read-only --shm-size=1m --cap-drop=ALL --user 65534:65534)"
+        return False, f"Docker sandbox probe failed (rc={probe['exit_code']}): {probe['stderr'].strip()[-250:]}"
+    return True, f"docker:{image} (--network=none --read-only --tmpfs {SANDBOX_TMPFS} --shm-size=1m --cap-drop=ALL --user 65534:65534)"
 
 
 def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=check_docker_sandbox, image=SANDBOX_IMAGE):
@@ -485,9 +496,8 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
             "details": [],
         }
 
-    env = clean_docker_env()
     results = []
-    passed = failed = skipped = 0
+    passed = failed = skipped = infrastructure_errors = 0
 
     for idx, m in enumerate(matches, 1):
         code = m.group(1)
@@ -497,36 +507,25 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
             results.append({"block": idx, "status": "SKIP", "reason": reason})
             continue
 
-        cname = f"hj-py-{uuid.uuid4().hex[:10]}"
-        exec_res = run_cmd(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-i",
-                "--name",
-                cname,
-                "--network=none",
-                "--read-only",
-                "--shm-size=1m",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges:true",
-                "--pids-limit=32",
-                "--memory=128m",
-                "--cpus=0.5",
-                "--user",
-                "65534:65534",
-                image,
-                "python3",
-                "-I",
-                "-",
-            ],
-            stdin_text=code,
-            timeout=10,
-            env=env,
+        exec_res = run_sandbox_python(
+            image, f"hj-py-{uuid.uuid4().hex[:10]}", ["-"], timeout=10, stdin_text=code
         )
-        if exec_res["exit_code"] == 124:
-            run_cmd(["docker", "rm", "-f", cname], timeout=10, env=env)
+        exit_code = exec_res["exit_code"]
+        stderr = exec_res["stderr"].strip()
+        # Drafts can also exit 125–127. Require a Docker CLI diagnostic before
+        # treating those return codes as container launch failures.
+        docker_diagnostic = stderr.startswith((
+            "docker:", "Error response from daemon:", "Command not found: docker",
+        ))
+        if exit_code in {125, 126, 127} and docker_diagnostic:
+            infrastructure_errors += 1
+            results.append({
+                "block": idx,
+                "status": "SANDBOX ERROR",
+                "exit_code": exit_code,
+                "error": stderr[:500],
+            })
+            continue
 
         after = text[m.end(): m.end() + 400]
         exp_block = re.search(r"\*\*예상 출력.*?\*\*\s*\n\s*(?:~~~|```)text\n(.*?)\n(?:~~~|```)", after, re.S)
@@ -536,7 +535,7 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
         actual = exec_res["stdout"].rstrip("\n")
         if exec_res["exit_code"] != 0:
             failed += 1
-            err_line = exec_res["stderr"].strip().splitlines()[-1] if exec_res["stderr"].strip() else "runtime error"
+            err_line = stderr.splitlines()[-1] if stderr else "runtime error"
             results.append({
                 "block": idx,
                 "status": "FAIL",
@@ -559,15 +558,17 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
             passed += 1
             results.append({"block": idx, "status": "PASS", "exit_code": 0, "stdout": actual[:500]})
 
-    # If every block was skipped (0 actually executed), do NOT falsely claim PASS.
+    # A launch failure leaves the review incomplete even if another block passed.
     if failed > 0:
         status = "FAIL"
+    elif infrastructure_errors:
+        status = "FAIL" if strict_sandbox else "NOT RUN"
     elif passed > 0:
         status = "PASS"
     else:
         status = "NOT RUN"
 
-    return {
+    result = {
         "status": status,
         "sandbox": sandbox_info,
         "total": len(results),
@@ -576,6 +577,9 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
         "failed": failed,
         "details": results,
     }
+    if infrastructure_errors:
+        result["reason"] = f"Docker sandbox could not start {infrastructure_errors} block(s)"
+    return result
 
 
 def gate4_gemini_review(gemini_report_path):
@@ -829,6 +833,8 @@ def build_report(job_id, timestamp, source_label, drive_id, raw_sha, body_sha, g
         for d in g3["details"]:
             if d["status"] == "FAIL":
                 lines.append(f"- **[P0 · Block {d['block']}]** `{d['error']}`")
+            elif d["status"] == "SANDBOX ERROR":
+                lines.append(f"- **[Docker 환경 · Block {d['block']}]** `{d['error']}`")
         lines.append("")
 
     if g4["body"]:

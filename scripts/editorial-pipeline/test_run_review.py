@@ -11,10 +11,12 @@ Covers:
 """
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_review as rr
@@ -202,15 +204,71 @@ class TestEditorialPipeline(unittest.TestCase):
         g3_skip = rr.gate3_python_exec_sandboxed(all_skip_draft, sandbox_checker=fake_ok)
         self.assertEqual(g3_skip["status"], "NOT RUN")
 
+    def test_docker_probe_and_blocks_use_same_security_options(self):
+        probe_ok = {"exit_code": 0, "stdout": "OK", "stderr": ""}
+        block_ok = {"exit_code": 0, "stdout": "30\n", "stderr": ""}
+        with mock.patch.object(rr, "run_cmd", side_effect=[probe_ok, probe_ok, block_ok]) as run:
+            self.assertEqual(rr.gate3_python_exec_sandboxed(CLEAN_DRAFT)["status"], "PASS")
+        probe, block = run.call_args_list[1:]
+        for call in (probe, block):
+            cmd = call.args[0]
+            for option in ("--network=none", "--read-only", "--security-opt=no-new-privileges:true", "--cap-drop=ALL"):
+                self.assertIn(option, cmd)
+            self.assertEqual(cmd[cmd.index("--user") + 1], "65534:65534")
+            self.assertEqual(cmd[cmd.index("--tmpfs") + 1], "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777")
+            self.assertEqual(cmd.count("--tmpfs"), 1)
+        self.assertIn("write_text", probe.kwargs["stdin_text"])
+
+    def test_gate3_distinguishes_docker_launch_failure_from_python_failure(self):
+        checker = lambda _image: (True, "mock Docker")
+        cases = [
+            (125, "docker: Error response from daemon: mount failed", "NOT RUN", "SANDBOX ERROR"),
+            (1, "TypeError: cannot assign", "FAIL", "FAIL"),
+            (125, "", "FAIL", "FAIL"),
+        ]
+        for code, stderr, status, block_status in cases:
+            with self.subTest(code=code, stderr=stderr):
+                with mock.patch.object(rr, "run_sandbox_python", return_value={
+                    "exit_code": code, "stdout": "", "stderr": stderr,
+                }):
+                    result = rr.gate3_python_exec_sandboxed(CLEAN_DRAFT, sandbox_checker=checker)
+                    strict = rr.gate3_python_exec_sandboxed(
+                        CLEAN_DRAFT, strict_sandbox=True, sandbox_checker=checker
+                    )
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["details"][0]["status"], block_status)
+                self.assertEqual(result["failed"], int(block_status == "FAIL"))
+                self.assertEqual(strict["status"], "FAIL")
+                self.assertEqual(strict["details"][0]["status"], block_status)
+
     def test_docker_sandbox_executes_clean_and_blocks_faulty_and_malicious(self):
         ok, info = rr.check_docker_sandbox()
         if not ok:
+            if os.environ.get("HANGJOO_REQUIRE_DOCKER") == "1":
+                self.fail(info)
             self.skipTest(f"Docker sandbox unavailable: {info}")
 
         self.assertEqual(rr.gate3_python_exec_sandboxed(CLEAN_DRAFT)["status"], "PASS")
         self.assertEqual(rr.gate3_python_exec_sandboxed(FAULTY_DRAFT)["status"], "FAIL")
 
-        malicious_fs = '```python\nopen("/tmp/escape_test.txt", "w").write("pwned")\n```'
+        file_io = """```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "study.txt"
+    path.write_text("파이썬", encoding="utf-8")
+    print(path.read_text(encoding="utf-8"))
+```
+
+**예상 출력**
+
+```text
+파이썬
+```
+"""
+        self.assertEqual(rr.gate3_python_exec_sandboxed(file_io)["status"], "PASS")
+
+        malicious_fs = '```python\nopen("/var/tmp/hj_gate3_write_test.txt", "w").write("pwned")\n```'
         self.assertEqual(rr.gate3_python_exec_sandboxed(malicious_fs)["status"], "FAIL")
         self.assertFalse(Path("/tmp/escape_test.txt").exists())
 
