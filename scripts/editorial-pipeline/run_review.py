@@ -7,7 +7,7 @@ Standalone Python 3 (stdlib-only) orchestrator for:
             frontmatter schema, secret/private-link leak scan (blocks external AI/Drive transmission on hit)
   - Gate 2: 4-stage editorial structure & visual asset check
   - Gate 3: Sandboxed Python code-block execution via hardened Docker container
-            (--network=none --read-only --cap-drop=ALL --shm-size=1m --user 65534:65534, clean env,
+            (--network=none --read-only --tmpfs=/tmp:16m --cap-drop=ALL --shm-size=1m --user 65534:65534, clean env,
              named container with guaranteed cleanup on timeout); NEVER falls back to host execution.
   - Gate 4: Gemini(Jena) independent review ingestion with strict structured verdict parsing
   - Gate 5: OpenAI Codex (gpt-6.2-sol, read-only) independent technical review (strict JSON schema required)
@@ -433,6 +433,7 @@ def check_docker_sandbox(image=SANDBOX_IMAGE):
             cname,
             "--network=none",
             "--read-only",
+            "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
             "--shm-size=1m",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges:true",
@@ -454,7 +455,7 @@ def check_docker_sandbox(image=SANDBOX_IMAGE):
         run_cmd(["docker", "rm", "-f", cname], timeout=10, env=env)
     if probe["exit_code"] != 0 or probe["stdout"].strip() != "OK":
         return False, f"Docker sandbox probe failed (rc={probe['exit_code']}): {probe['stderr'].strip()[:160]}"
-    return True, f"docker:{image} (--network=none --read-only --shm-size=1m --cap-drop=ALL --user 65534:65534)"
+    return True, f"docker:{image} (--network=none --read-only --tmpfs=/tmp:16m --shm-size=1m --cap-drop=ALL --user 65534:65534)"
 
 
 def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=check_docker_sandbox, image=SANDBOX_IMAGE):
@@ -508,6 +509,7 @@ def gate3_python_exec_sandboxed(text, strict_sandbox=False, sandbox_checker=chec
                 cname,
                 "--network=none",
                 "--read-only",
+                "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777",
                 "--shm-size=1m",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges:true",
