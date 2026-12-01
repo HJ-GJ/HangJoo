@@ -1,10 +1,7 @@
-name: HangJoo Editorial Pipeline — Scheduled Drive Check & Discord Notify
+name: HangJoo Editorial Pipeline — Manual Drive Check & Discord Notify
 
 on:
-  schedule:
-    # 06:30 KST (21:30 UTC) and 18:00 KST (09:00 UTC)
-    - cron: '30 21 * * *'
-    - cron: '0 9 * * *'
+  # Manual-only editorial workflow. Founder initiates processing after Orca review.
   workflow_dispatch:
     inputs:
       dry_run:
