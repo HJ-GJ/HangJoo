@@ -1,0 +1,46 @@
+name: HangJoo Editorial — PR sandbox regression
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/editorial-pipeline/**'
+      - '.github/workflows/hangjoo-editorial-pr-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-sandbox-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout proposed changes
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pull isolated sandbox image
+        run: docker pull python:3.12-alpine
+
+      - name: Run editorial pipeline regression tests
+        run: python3 -m unittest discover -s scripts/editorial-pipeline -p 'test_*.py' -v
+
+      - name: Verify sandbox actually ran
+        run: |
+          docker image inspect python:3.12-alpine >/dev/null
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          path = Path('scripts/editorial-pipeline/run_review.py')
+          spec = importlib.util.spec_from_file_location('hangjoo_review_ci', path)
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          ok, info = module.check_docker_sandbox()
+          print('Sandbox:', info)
+          if not ok:
+              raise SystemExit('Docker sandbox probe did not pass')
+          PY

@@ -210,9 +210,22 @@ class TestEditorialPipeline(unittest.TestCase):
         self.assertEqual(rr.gate3_python_exec_sandboxed(CLEAN_DRAFT)["status"], "PASS")
         self.assertEqual(rr.gate3_python_exec_sandboxed(FAULTY_DRAFT)["status"], "FAIL")
 
-        malicious_fs = '```python\nopen("/tmp/escape_test.txt", "w").write("pwned")\n```'
+        malicious_fs = '```python\nopen("/etc/hj_escape_test.txt", "w").write("pwned")\n```'
         self.assertEqual(rr.gate3_python_exec_sandboxed(malicious_fs)["status"], "FAIL")
-        self.assertFalse(Path("/tmp/escape_test.txt").exists())
+        self.assertFalse(Path("/etc/hj_escape_test.txt").exists())
+
+        # A small writable tmpfs is necessary for safe file-I/O educational examples.
+        io_draft = (
+            "```python\n"
+            "from tempfile import TemporaryDirectory\n"
+            "from pathlib import Path\n"
+            "with TemporaryDirectory() as folder:\n"
+            "    p = Path(folder) / 'note.txt'\n"
+            "    p.write_text('hello', encoding='utf-8')\n"
+            "    print(p.read_text(encoding='utf-8'))\n"
+            "```\n\n**예상 출력**\n\n```text\nhello\n```"
+        )
+        self.assertEqual(rr.gate3_python_exec_sandboxed(io_draft)["status"], "PASS")
 
         malicious_net = '```python\nimport urllib.request\nurllib.request.urlopen("https://example.com", timeout=2)\n```'
         self.assertEqual(rr.gate3_python_exec_sandboxed(malicious_net)["status"], "FAIL")
