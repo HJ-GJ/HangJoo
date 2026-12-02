@@ -1,0 +1,52 @@
+---
+/**
+ * Shell for the Lab OS console. It deliberately loads none of the Clean Mint
+ * stylesheets used by BaseLayout: the console is its own dark surface, and the
+ * reading pages keep their own light one.
+ */
+import '@fontsource-variable/anybody/wdth.css';
+import '../styles/lab-os.css';
+import displayFont from '@fontsource-variable/anybody/files/anybody-latin-wdth-normal.woff2?url';
+
+interface Props {
+  title: string;
+  description?: string;
+  /** Keep search engines away while the page is a preview. */
+  noindex?: boolean;
+}
+const { title, description = '새로 배운 것들을 차근차근 모아두는 공간', noindex = false } = Astro.props;
+---
+<!doctype html>
+<html lang="ko" class="no-js">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="description" content={description} />
+  <meta name="theme-color" content="#04080A" />
+  {noindex && <meta name="robots" content="noindex" />}
+  <link rel="preload" href={displayFont} as="font" type="font/woff2" crossorigin />
+  <title>{title} · HangJoo's Lab</title>
+  <script is:inline>
+    // Decide the first frame before paint: play the lab intro once per browser
+    // session, and never for reduced motion or a link to a section.
+    (function () {
+      var root = document.documentElement, list = root.classList;
+      list.remove('no-js');
+      list.add('js');
+      var still = false, seen = false;
+      try { still = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+      try { seen = window.sessionStorage.getItem('hjlab:intro') === '1'; } catch (e) {}
+      if (still) list.add('lab-still');
+      list.add(still || seen || window.location.hash.length > 1 ? 'lab-docked' : 'lab-intro');
+      // If the console script never arrives, show the page instead of a dark stage.
+      window.setTimeout(function () {
+        if (!window.__labReady) { list.remove('lab-intro', 'lab-boot'); list.add('lab-docked'); }
+      }, 5000);
+    })();
+  </script>
+</head>
+<body class="lab">
+  <a href="#main-content" class="lab-skip">본문으로 바로가기</a>
+  <slot />
+</body>
+</html>

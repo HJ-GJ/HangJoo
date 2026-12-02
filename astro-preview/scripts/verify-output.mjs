@@ -275,4 +275,91 @@ if(!copyPart.includes('study-lab-frame') || !copyPart.includes('/HangJoo/labs/li
   throw Error('Copy lab missing from short third-series chapter');
 if(!chapterPages[6].includes('python-day3-index-slicing.svg'))
   throw Error('Index visualization missing from short first list chapter');
-console.log('PASS: original HJ book / three old long permalinks preserved and ten shorter chapters with linked series navigation compiled.');
+
+// ---------------------------------------------------------------------------
+// Lab OS v5 — review draft on a preview route. Not approved, not the home.
+// These checks keep the draft honest (real data only, clearly a demo signal,
+// no private details) and prove that the approved Clean Mint home is untouched.
+// ---------------------------------------------------------------------------
+const labOsPage = path.join(dist, 'labs/os.html');
+if (!fs.existsSync(labOsPage)) throw Error('Lab OS preview page missing: ' + labOsPage);
+const labOs = fs.readFileSync(labOsPage, 'utf8');
+if (home.includes('id="lab-stage"') || home.includes('class="softkeys"')) {
+  throw Error('Lab OS draft must not replace the approved home before owner review');
+}
+if (!labOs.includes('name="robots" content="noindex"')) throw Error('Lab OS preview must stay noindex until it is promoted');
+if (labOs.includes('BaseLayout') || labOs.includes('studio-sidebar')) throw Error('Lab OS page must not load the Clean Mint shell styles');
+for (const marker of ['id="lab-stage"','id="lab-rig"','id="lab-core"','id="lab-boot"','id="lab-os"','id="lab-ecg"','id="lab-heart"','id="lab-pace"','id="lab-freeze"','id="lab-exit"','class="softkeys"','class="bezel"']) {
+  if (!labOs.includes(marker)) throw Error('Lab OS structure missing: ' + marker);
+}
+for (const section of ['profile','projects','study-log','github','blog','contact']) {
+  if (!labOs.includes('id="' + section + '"')) throw Error('Lab OS section missing: ' + section);
+  if (!labOs.includes('href="#' + section + '"')) throw Error('Lab OS soft key missing: ' + section);
+}
+if (!labOs.includes('data-title="Biomedical Engineering System Online"')) throw Error('Lab OS boot line changed');
+for (const text of [
+  '새로 배운 것들을',
+  '차근차근 모아두는 공간',
+  '배운 것을 다시 찾아보고, 질문하며, 조금씩 내 것으로 만들어 가는 기록입니다.',
+  'Cho Hyeong Joo',
+  '의료공학 전공',
+  'NVIDIA AI Agent Campus',
+  'PROJECT BME',
+  'PROJECT ASCEND',
+  '직접 만든 것과 개발 기록',
+  '게임과 도구 사용 기록',
+  '참고 자료와 링크 모음',
+]) {
+  if (!labOs.includes(text)) throw Error('Lab OS is missing owner-approved copy or profile facts: ' + text);
+}
+// Figures and lists come from the approved collection, never from examples.
+if ((labOs.match(/공개 글 10편/g) || []).length < 2 || !labOs.includes('공개 글 0편')) throw Error('Lab OS counts must match published posts');
+if (!labOs.includes('class="log-no">No.03_04</span>') || labOs.includes('class="log-no">NO.')) throw Error('Lab OS issue badges must use the No.03_04 format');
+if ((labOs.match(/class="log-no"/g) || []).length !== 6) throw Error('Lab OS shows the six most recent published posts');
+for (const title of ['Python 처음 시작하기','Python 반복문','Python 리스트와 복사']) {
+  if (!labOs.includes('class="series-title">' + title + '</span>')) throw Error('Lab OS series missing: ' + title);
+}
+if (!labOs.includes('href="/HangJoo/posts/2026-11-24-python-series-03-04.html"') ||
+    !labOs.includes('href="/HangJoo/posts/2026-11-24-python-series-01-01.html"')) throw Error('Lab OS must link real chapter permalinks');
+for (const archived of ['2026-10-13-python-day1-basics-and-conditionals.html','2026-10-14-python-day2-loops-for-while.html','2026-11-23-python-lists-and-copy.html']) {
+  if (labOs.includes('posts/' + archived)) throw Error('Archived long originals must stay out of Lab OS lists: ' + archived);
+}
+for (const section of ['study','projects','info','reviews']) {
+  if (!labOs.includes('href="/HangJoo/categories/' + section + '.html"')) throw Error('Lab OS category link missing: ' + section);
+}
+for (const pathData of [
+  'M4 19.5A2.5 2.5 0 0 1 6.5 17H20',
+  'M3 7h7l2 2h9v11H3z',
+  'M9 18h6 M10 21h4',
+  'M12 3l2.8 5.8 6.2.9',
+]) {
+  if (!labOs.includes(pathData)) throw Error('Lab OS categories must reuse the canonical category icon paths');
+}
+for (const text of ['action="/HangJoo/writing.html"','id="lab-search"','name="q"','role="search"','href="/HangJoo/about.html"','https://github.com/HJ-GJ"']) {
+  if (!labOs.includes(text)) throw Error('Lab OS navigation missing: ' + text);
+}
+// The waveform is an illustration and must say so wherever it is shown.
+if ((labOs.match(/class="tag-demo"/g) || []).length < 2 || !labOs.includes('데모용 시뮬레이션') || !labOs.includes('실제 생체 신호가 아닙니다')) {
+  throw Error('Lab OS demo signal must be labelled as a simulation');
+}
+if (/mailto:|@gmail\.com|Visitors|방문자/.test(labOs)) throw Error('Lab OS must not expose contact details or visitor figures that were not approved');
+if (/모을 예정|기록할 예정|lorem ipsum/i.test(labOs)) throw Error('Placeholder copy found in Lab OS');
+if (/[\u{1F300}-\u{1FAFF}]/u.test(labOs)) throw Error('Emoji found in Lab OS; use SVG marks');
+// Keep the console light: one script, one stylesheet, one display font file.
+const astroDir = path.join(dist, '_astro');
+const labAssets = fs.readdirSync(astroDir);
+const labScript = labAssets.find(name => /^LabConsole.*\.js$/.test(name));
+const labStyle = labAssets.find(name => /^os\..*\.css$/.test(name));
+if (!labScript || !labStyle) throw Error('Lab OS bundle not emitted as expected: ' + labAssets.join(','));
+if (!labOs.includes('/HangJoo/_astro/' + labScript) || !labOs.includes('/HangJoo/_astro/' + labStyle)) throw Error('Lab OS page does not reference its own bundle');
+const labScriptBytes = fs.statSync(path.join(astroDir, labScript)).size;
+const labStyleBytes = fs.statSync(path.join(astroDir, labStyle)).size;
+if (labScriptBytes > 48 * 1024) throw Error('Lab OS script exceeds its 48 kB budget: ' + labScriptBytes);
+if (labStyleBytes > 48 * 1024) throw Error('Lab OS stylesheet exceeds its 48 kB budget: ' + labStyleBytes);
+if ((labOs.match(/<script[^>]+src=/g) || []).length !== 1) throw Error('Lab OS should load exactly one external script and no third-party library');
+if (/https?:\/\/(?!github\.com\/HJ-GJ)[^"' ]+\.(js|css|woff2?)/.test(labOs)) throw Error('Lab OS must not load assets from another origin');
+const labCss = fs.readFileSync(path.resolve('src/styles/lab-os.css'), 'utf8');
+for (const marker of ['prefers-reduced-motion','.no-js .stage','.lab [hidden]',':focus-visible','env(safe-area-inset-top']) {
+  if (!labCss.includes(marker)) throw Error('Lab OS stylesheet lost an accessibility rule: ' + marker);
+}
+console.log('PASS: original HJ book / three old long permalinks preserved and ten shorter chapters with linked series navigation compiled; Lab OS v5 draft verified on its preview route (' + labScriptBytes + ' B script, ' + labStyleBytes + ' B css).');

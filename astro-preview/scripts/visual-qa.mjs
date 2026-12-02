@@ -732,6 +732,79 @@ try{
   await shot(artSmall,'13-article-360.png','Article / Mobile 360','좁은 화면에서 코드 및 그림');
   await artSmall.close();
 
+  // Lab OS v5 — review draft on its preview route (labs/os.html).
+  // pageAt() asks for reduced motion, so the console opens docked with a frozen
+  // strip and the lab scene appears without a camera move: stable screenshots.
+  for(const [w,hh,label] of [[1440,900,'Desktop 1440'],[1180,820,'Tablet 1180'],[1024,768,'Tablet 1024'],[820,1180,'Tablet 820'],[768,1024,'Tablet 768'],[412,915,'Mobile 412'],[360,780,'Mobile 360']]){
+    const lab=await pageAt(w,hh,'labs/os.html');
+    await lab.waitForTimeout(250);
+    await check('Lab OS opens docked with six sections and six soft keys / '+w,async()=>{
+      assert.match(await lab.evaluate(()=>document.documentElement.className),/lab-docked/);
+      assert.equal(await lab.locator('main > section[id]').count(),6);
+      assert.equal(await lab.locator('.softkeys a').count(),6);
+      assert.equal(await lab.locator('#lab-stage').isVisible(),false);
+    });
+    await check('Lab OS status bar, soft keys and wave controls fit the screen / '+w,async()=>{
+      const m=await lab.evaluate(()=>{
+        const box=s=>{const r=document.querySelector(s).getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom};};
+        const keys=[...document.querySelectorAll('.softkeys a')].map(a=>{const r=a.getBoundingClientRect();const t=a.querySelector('span').getBoundingClientRect();return {l:r.left,r:r.right,tl:t.left,tr:t.right};});
+        const bar=[...document.querySelectorAll('.statusbar > *')].filter(el=>el.getClientRects().length).map(el=>{const r=el.getBoundingClientRect();return {l:r.left,r:r.right};});
+        return {w:innerWidth,h:innerHeight,soft:box('.softkeys'),exit:box('#lab-exit'),freeze:box('#lab-freeze'),keys,bar};
+      });
+      assert.ok(m.soft.b<=m.h+1&&m.soft.t>m.h-90,JSON.stringify(m.soft));
+      assert.ok(m.exit.r<=m.w&&m.freeze.r<=m.w,JSON.stringify([m.exit,m.freeze]));
+      for(const k of m.keys)assert.ok(k.tl>=k.l-1&&k.tr<=k.r+1,'soft key label is clipped '+JSON.stringify(k));
+      for(let i=1;i<m.bar.length;i++)assert.ok(m.bar[i].l>=m.bar[i-1].r-1,'status bar items overlap '+JSON.stringify(m.bar));
+    });
+    await check('Lab OS numbers come from published posts / '+w,async()=>{
+      const values=await lab.locator('.numerics .num-value').allInnerTexts();
+      assert.equal(values[1].trim(),'10');
+      assert.equal(values[2].trim(),'3');
+      assert.equal(await lab.locator('.log-list li').count(),6);
+      assert.equal(await lab.locator('.cats li').count(),4);
+    });
+    await shot(lab,'30-lab-os-'+w+'.png','Lab OS / '+label,'대시보드: 모니터, 프로필, 여섯 개 모듈과 하단 소프트키');
+    if(w===1440||w===412){
+      await check('Lab view shows the 3D lab and Power on returns to the console / '+w,async()=>{
+        await lab.evaluate(()=>window.scrollTo(0,0));
+        await lab.locator('#lab-exit').click();
+        await lab.waitForTimeout(300);
+        assert.match(await lab.evaluate(()=>document.documentElement.className),/lab-intro/);
+        assert.equal(await lab.locator('#lab-enter').isVisible(),true);
+        assert.equal(await lab.evaluate(()=>document.getElementById('lab-os').inert),true);
+        const core=await lab.locator('#lab-core').boundingBox();
+        assert.ok(core&&core.x>=-2&&core.y>=-2&&core.x+core.width<=w+2,'heart model leaves the screen '+JSON.stringify(core));
+        await lab.screenshot({path:path.join(imgDir,'31-lab-scene-'+w+'.png'),animations:'disabled'});
+        shots.push({filename:'screenshots/31-lab-scene-'+w+'.png',label:'Lab scene / '+label,note:'전원을 켜기 전 3D 랩: 심장 모형과 모니터',width:w,height:hh});
+        await lab.locator('#lab-enter').click();
+        await lab.waitForTimeout(200);
+        assert.match(await lab.evaluate(()=>document.documentElement.className),/lab-docked/);
+      });
+    }
+    await lab.close();
+  }
+  {
+    // The intro itself needs motion, so this one page does not ask for reduced motion.
+    const moving=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:1,locale:'ko-KR'});
+    await moving.goto(base+'labs/os.html',{waitUntil:'networkidle'});
+    await check('Lab OS first visit: intro runs, boot line appears, console docks',async()=>{
+      assert.match(await moving.evaluate(()=>document.documentElement.className),/lab-intro/);
+      await moving.waitForFunction(()=>document.documentElement.classList.contains('lab-boot'),null,{timeout:9000});
+      await moving.waitForTimeout(2600);
+      await moving.screenshot({path:path.join(imgDir,'32-lab-boot-1440.png')});
+      shots.push({filename:'screenshots/32-lab-boot-1440.png',label:'Lab boot / Desktop 1440',note:'전원 켜짐: 심전도 선, 자가 점검, 부팅 문구',width:1440,height:900});
+      await moving.waitForFunction(()=>document.documentElement.classList.contains('lab-docked'),null,{timeout:9000});
+      assert.equal(await moving.locator('#lab-live').innerText(),'Biomedical Engineering System Online');
+      assert.equal(await moving.evaluate(()=>document.getElementById('lab-os').inert),false);
+    });
+    await check('Lab OS pacing changes the heart rate readout',async()=>{
+      await moving.waitForTimeout(1400);
+      for(let i=0;i<5;i++){await moving.locator('#lab-pace').click();await moving.waitForTimeout(420);}
+      assert.ok(Number(await moving.locator('#lab-hr').innerText())>100);
+    });
+    await moving.close();
+  }
+
   const data={builtFrom:'Actual Astro output, localhost preview',createdAt:new Date().toISOString(),
     basePath:'/HangJoo/',shots,checks,errors,passed:checks.filter(x=>x.status==='PASS').length,failed:errors.length};
   fs.writeFileSync(path.join(out,'qa-results.json'),JSON.stringify(data,null,2));
