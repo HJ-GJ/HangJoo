@@ -64,10 +64,21 @@ function start(): void {
       ecg.resize();
       ecg.reset();
       heart.resize();
-      if (document.activeElement === document.body || !os.contains(document.activeElement)) {
+      // Move focus only when it has nowhere to stay: nothing focused, or a
+      // control on the stage or boot overlay that is disappearing.
+      const active = document.activeElement;
+      if (!active || active === document.body || stageEl.contains(active) || boot.contains(active)) {
         main?.focus({ preventScroll: true });
       }
     },
+  });
+
+  // In the lab the dashboard is hidden and inert, so the skip link powers on first.
+  document.querySelector('a.lab-skip')?.addEventListener('click', (event) => {
+    if (stage.mode === 'docked') return;
+    event.preventDefault();
+    stage.dock(false);
+    main?.focus({ preventScroll: true });
   });
 
   signal.onBeat(() => {

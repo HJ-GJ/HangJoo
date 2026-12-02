@@ -104,7 +104,7 @@ export class Stage {
     });
     window.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
-      if (this.mode === 'entering' || this.mode === 'boot' || this.mode === 'lab') this.dock(false);
+      if (this.mode !== 'docked') this.dock(false);
     });
 
     parts.signal.onBeat((beat) => this.onBeat(beat));
@@ -242,8 +242,12 @@ export class Stage {
     this.to = { ...IDENTITY };
     this.tweenStart = performance.now();
     this.tweenMs = ENTER_MS;
-    this.parts.enterButton.hidden = true;
-    this.parts.skipButton.hidden = false;
+    const { enterButton, skipButton } = this.parts;
+    const fromPowerOn = document.activeElement === enterButton;
+    skipButton.hidden = false;
+    // Hand keyboard focus on only if it sat on the button that is going away.
+    if (fromPowerOn) skipButton.focus({ preventScroll: true });
+    enterButton.hidden = true;
   }
 
   /** Leave the console and pull the camera back out to the lab. */
@@ -283,13 +287,16 @@ export class Stage {
   }
 
   private async bootSequence(): Promise<void> {
-    const { root, boot, live, bootTitle } = this.parts;
+    const { root, stage, boot, bootSkip, live, bootTitle } = this.parts;
     const run = ++this.run;
     this.mode = 'boot';
+    const fromStage = stage.contains(document.activeElement);
+    boot.inert = false;
     boot.classList.remove('is-on', 'is-leaving');
     boot.classList.add('is-live');
     root.classList.remove('lab-intro');
     root.classList.add('lab-boot');
+    if (fromStage) bootSkip.focus({ preventScroll: true });
     this.power?.classList.add('is-on');
     await this.wait(90);
     if (run !== this.run) return;
@@ -311,6 +318,8 @@ export class Stage {
     root.classList.remove('lab-intro', 'lab-boot', 'lab-leaving');
     root.classList.add('lab-docked');
     os.inert = false;
+    // The overlay may linger while it fades; its Skip button must not.
+    boot.inert = true;
     if (reveal) {
       root.classList.add('lab-reveal');
       boot.classList.add('is-leaving');
@@ -413,7 +422,10 @@ export class Stage {
       this.parts.enterButton.hidden = false;
       this.parts.skipButton.hidden = true;
       this.parts.core.resize();
-      this.parts.enterButton.focus({ preventScroll: true });
+      // The pull-back takes a while: leave focus alone if the visitor has moved it.
+      if (!document.activeElement || document.activeElement === document.body) {
+        this.parts.enterButton.focus({ preventScroll: true });
+      }
     }
   }
 }

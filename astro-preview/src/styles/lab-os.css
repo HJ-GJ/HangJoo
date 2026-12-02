@@ -2024,8 +2024,7 @@ a.num:hover {
 }
 
 @media (max-width: 420px) {
-  .wave-lead span:nth-child(3),
-  .wave-lead span:nth-child(4) {
+  .wave-lead .wave-gain {
     display: none;
   }
 
@@ -2052,6 +2051,14 @@ a.num:hover {
   }
 }
 
+/* Touch layouts: the small console keys grow to a full finger target. */
+@media (max-width: 720px), (pointer: coarse) {
+  .key {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -2062,6 +2069,6 @@ a.num:hover {
   .lab *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }
