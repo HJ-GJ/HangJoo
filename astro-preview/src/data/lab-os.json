@@ -1,0 +1,28 @@
+{
+  "device": {
+    "model": "HJ-01",
+    "name": "Biosignal Monitor"
+  },
+  "os": {
+    "name": "Lab OS",
+    "version": "5.0",
+    "stage": "draft"
+  },
+  "bootTitle": ["Biomedical", "Engineering", "System Online"],
+  "tagline": "AI와 함께 배우고, 만들고, 일합니다.",
+  "modules": [
+    { "id": "profile", "label": "Profile", "signal": "ECG", "signalName": "심전도" },
+    { "id": "projects", "label": "Projects", "signal": "EMG", "signalName": "근전도", "summary": "직접 만든 것과 개발 기록" },
+    { "id": "study-log", "label": "Study log", "signal": "EEG", "signalName": "뇌파", "summary": "다시 공부해 제 것으로 만든 내용을 담은 학습 노트" },
+    { "id": "github", "label": "GitHub", "signal": "PPG", "signalName": "맥파", "summary": "프로필과 이 블로그의 소스" },
+    { "id": "blog", "label": "Blog", "signal": "RESP", "signalName": "호흡", "summary": "어떤 기록을 볼까요?" },
+    { "id": "contact", "label": "Contact", "signal": "CO₂", "signalName": "호기 이산화탄소", "summary": "바로가기" }
+  ],
+  "github": {
+    "profile": "https://github.com/HJ-GJ",
+    "handle": "HJ-GJ",
+    "repo": "https://github.com/HJ-GJ/HangJoo",
+    "repoName": "HJ-GJ/HangJoo"
+  },
+  "contact": []
+}
